@@ -16,7 +16,17 @@ extern "C" {
  * Runs cooperatively inside Mini-Kernel tasks.
  */
 
+typedef enum {
+    POMODORO_TONE_START = 0,
+    POMODORO_TONE_END = 1,
+} pomodoro_tone_t;
+
+typedef void (*pomodoro_state_cb_t)(pomodoro_state_t state);
+typedef void (*pomodoro_tone_cb_t)(pomodoro_tone_t tone);
+
 void pomodoro_sm_init(k_task_id_t timer_task_id);
+void pomodoro_sm_set_io_callbacks(pomodoro_state_cb_t state_cb,
+                                  pomodoro_tone_cb_t tone_cb);
 
 void pomodoro_sm_get_status(pomodoro_status_t *out);
 void pomodoro_sm_get_config(pomodoro_config_t *out);

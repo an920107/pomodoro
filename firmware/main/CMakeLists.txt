@@ -5,6 +5,7 @@ idf_component_register(
         "app/pomodoro_sm.c"
         "app/todo_store.c"
         "ble/ble_service.c"
+        "drivers/io_periph.c"
         "proto/proto_handler.c"
         "storage/storage_nvs.c"
         "kernel/k_port.c"
@@ -16,6 +17,7 @@ idf_component_register(
         "."
         "app"
         "ble"
+        "drivers"
         "proto"
         "storage"
         "kernel"
@@ -23,7 +25,9 @@ idf_component_register(
         nvs_flash
         spi_flash
         esp_system
+        esp_driver_gpio
         esp_driver_gptimer
+        esp_driver_ledc
         esp_timer
         json
         freertos

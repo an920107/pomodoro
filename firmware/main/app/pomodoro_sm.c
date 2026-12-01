@@ -24,6 +24,22 @@ static bool s_away = false;
 static int32_t s_active_todo_id = PROTO_UNBOUND_TODO_ID;
 static int64_t s_active_start_epoch = 0;
 static k_task_id_t s_timer_task_id = K_TASK_INVALID;
+static pomodoro_state_cb_t s_state_cb = NULL;
+static pomodoro_tone_cb_t s_tone_cb = NULL;
+
+static void notify_state_cb(void)
+{
+    if (s_state_cb != NULL) {
+        s_state_cb(s_state);
+    }
+}
+
+static void notify_tone_cb(pomodoro_tone_t tone)
+{
+    if (s_tone_cb != NULL) {
+        s_tone_cb(tone);
+    }
+}
 
 static void publish_current_status(bool notify)
 {
@@ -60,6 +76,15 @@ void pomodoro_sm_init(k_task_id_t timer_task_id)
     s_away = false;
     reset_to_idle();
     publish_current_status(false);
+    notify_state_cb();
+}
+
+void pomodoro_sm_set_io_callbacks(pomodoro_state_cb_t state_cb,
+                                  pomodoro_tone_cb_t tone_cb)
+{
+    s_state_cb = state_cb;
+    s_tone_cb = tone_cb;
+    notify_state_cb();
 }
 
 void pomodoro_sm_get_status(pomodoro_status_t *out)
@@ -110,10 +135,12 @@ proto_err_t pomodoro_sm_start_focus(int32_t todo_id)
 
     if (!s_config.mute) {
         ESP_LOGI(TAG, "[TONE] START_FOCUS");
+        notify_tone_cb(POMODORO_TONE_START);
     }
     ESP_LOGI(TAG, "Focus started: dur=%" PRIu32 "s todo_id=%" PRId32,
              s_total_sec, s_active_todo_id);
 
+    notify_state_cb();
     publish_current_status(true);
     return ERR_OK;
 }
@@ -133,6 +160,7 @@ proto_err_t pomodoro_sm_start_break(void)
     k_sched_set_task_enabled(s_timer_task_id, true);
 
     ESP_LOGI(TAG, "Break started: dur=%" PRIu32 "s", s_total_sec);
+    notify_state_cb();
     publish_current_status(true);
     return ERR_OK;
 }
@@ -150,6 +178,7 @@ proto_err_t pomodoro_sm_pause(void)
     k_sched_set_task_enabled(s_timer_task_id, false);
     ESP_LOGI(TAG, "Paused by user -> state=%d (rem=%" PRIu32 "s)",
              (int)s_state, s_remaining_sec);
+    notify_state_cb();
     publish_current_status(true);
     return ERR_OK;
 }
@@ -167,6 +196,7 @@ proto_err_t pomodoro_sm_resume(void)
     k_sched_set_task_enabled(s_timer_task_id, true);
     ESP_LOGI(TAG, "Resumed -> state=%d (rem=%" PRIu32 "s)",
              (int)s_state, s_remaining_sec);
+    notify_state_cb();
     publish_current_status(true);
     return ERR_OK;
 }
@@ -193,6 +223,7 @@ proto_err_t pomodoro_sm_stop(void)
     }
 
     ESP_LOGI(TAG, "Stopped -> IDLE (elapsed=%" PRIu32 "s)", elapsed);
+    notify_state_cb();
     publish_current_status(true);
     return ERR_OK;
 }
@@ -227,9 +258,11 @@ void pomodoro_sm_on_tick_1s(void)
 
     if (!s_config.mute) {
         ESP_LOGI(TAG, "[TONE] SESSION_END (%s)", was_focus ? "FOCUS" : "BREAK");
+        notify_tone_cb(POMODORO_TONE_END);
     }
     ESP_LOGI(TAG, "Session completed (%s, dur=%" PRIu32 "s)",
              was_focus ? "FOCUS" : "BREAK", completed_dur);
+    notify_state_cb();
     publish_current_status(true);
 }
 
@@ -240,10 +273,12 @@ void pomodoro_sm_on_away_changed(bool away)
         s_state = POMODORO_STATE_FOCUS_PAUSED_AWAY;
         k_sched_set_task_enabled(s_timer_task_id, false);
         ESP_LOGI(TAG, "User away -> FOCUS_PAUSED_AWAY (rem=%" PRIu32 "s)", s_remaining_sec);
+        notify_state_cb();
     } else if (!away && s_state == POMODORO_STATE_FOCUS_PAUSED_AWAY) {
         s_state = POMODORO_STATE_FOCUS_RUNNING;
         k_sched_set_task_enabled(s_timer_task_id, true);
         ESP_LOGI(TAG, "User returned -> FOCUS_RUNNING (rem=%" PRIu32 "s)", s_remaining_sec);
+        notify_state_cb();
     }
     publish_current_status(true);
 }
@@ -255,6 +290,7 @@ void pomodoro_sm_on_history_changed(void)
 
 void pomodoro_sm_refresh_status(bool notify)
 {
+    notify_state_cb();
     publish_current_status(notify);
 }
 
@@ -269,6 +305,10 @@ bool pomodoro_sm_selftest(void)
 {
     ESP_LOGI(TAG, "Running Pomodoro SM & History FIFO self-test...");
     k_task_id_t saved_timer = s_timer_task_id;
+    pomodoro_state_cb_t saved_state_cb = s_state_cb;
+    pomodoro_tone_cb_t saved_tone_cb = s_tone_cb;
+    s_state_cb = NULL;
+    s_tone_cb = NULL;
     bool ok = true;
 
     history_queue_init();
@@ -370,6 +410,8 @@ bool pomodoro_sm_selftest(void)
     /* Reset cleanly back to initial runtime defaults */
     history_queue_init();
     pomodoro_sm_init(saved_timer);
+    s_state_cb = saved_state_cb;
+    s_tone_cb = saved_tone_cb;
 
     if (ok) {
         ESP_LOGI(TAG, "[PASS] test_pomodoro_sm (states, away, completion, abort>=60s, FIFO)");

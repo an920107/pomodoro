@@ -10,6 +10,7 @@
 #include "app_config.h"
 #include "ble_service.h"
 #include "history_queue.h"
+#include "io_periph.h"
 #include "k_mem.h"
 #include "k_ringbuf.h"
 #include "k_sched.h"
@@ -21,6 +22,13 @@
 #include "todo_store.h"
 
 static const char *TAG = "pomodoro_main";
+
+typedef enum {
+    DISPLAY_MODE_COUNTDOWN = 0,
+    DISPLAY_MODE_TODO = 1,
+} display_mode_t;
+
+static display_mode_t s_display_mode = DISPLAY_MODE_COUNTDOWN;
 
 static void init_nvs_flash(void)
 {
@@ -78,6 +86,31 @@ static void on_history_changed(void)
     (void)storage_nvs_save_history();
 }
 
+static void on_pomodoro_state_for_io(pomodoro_state_t state)
+{
+    switch (state) {
+    case POMODORO_STATE_FOCUS_PAUSED_AWAY:
+        io_periph_set_led_mode(IO_LED_SOLID);
+        break;
+    case POMODORO_STATE_FOCUS_PAUSED_USER:
+    case POMODORO_STATE_BREAK_PAUSED_USER:
+        io_periph_set_led_mode(IO_LED_BLINK_SLOW);
+        break;
+    default:
+        io_periph_set_led_mode(IO_LED_OFF);
+        break;
+    }
+}
+
+static void on_pomodoro_tone_for_io(pomodoro_tone_t tone)
+{
+    if (tone == POMODORO_TONE_START) {
+        io_periph_play_tone(IO_TONE_START);
+    } else if (tone == POMODORO_TONE_END) {
+        io_periph_play_tone(IO_TONE_END);
+    }
+}
+
 static void evt_dispatch_task(void *arg)
 {
     (void)arg;
@@ -100,6 +133,26 @@ static void evt_dispatch_task(void *arg)
         case K_EVT_SENSOR_PRESENT:
             pomodoro_sm_on_away_changed(false);
             break;
+        case K_EVT_BTN_SHORT_PRESS:
+            s_display_mode = (s_display_mode == DISPLAY_MODE_COUNTDOWN)
+                                 ? DISPLAY_MODE_TODO
+                                 : DISPLAY_MODE_COUNTDOWN;
+            ESP_LOGI(TAG, "Button SHORT press -> display_mode=%s",
+                     (s_display_mode == DISPLAY_MODE_COUNTDOWN) ? "COUNTDOWN" : "TODO");
+            break;
+        case K_EVT_BTN_LONG_PRESS: {
+            bool muted = pomodoro_sm_toggle_mute();
+            pomodoro_config_t cfg;
+            pomodoro_sm_get_config(&cfg);
+            (void)storage_nvs_save_config(&cfg);
+            ESP_LOGI(TAG, "Button LONG press (2s) -> mute=%s", muted ? "true" : "false");
+            if (!muted) {
+                io_periph_play_tone(IO_TONE_ACK);
+            } else {
+                io_periph_stop_tone();
+            }
+            break;
+        }
         default:
             break;
         }
@@ -110,6 +163,12 @@ static void timer_1hz_task(void *arg)
 {
     (void)arg;
     pomodoro_sm_on_tick_1s();
+}
+
+static void io_poll_task(void *arg)
+{
+    (void)arg;
+    io_periph_tick_20ms();
 }
 
 #if APP_KERNEL_MONITOR_LOG
@@ -152,6 +211,9 @@ void app_main(void)
     k_task_id_t timer_id = k_sched_add_task(
         "timer_1hz", timer_1hz_task, NULL, K_PRIO_HIGH, 1000U);
 
+    k_task_id_t io_id = k_sched_add_task(
+        "io_poll", io_poll_task, NULL, K_PRIO_HIGH, 20U);
+
 #if APP_KERNEL_MONITOR_LOG
     (void)k_sched_add_task(
         "k_monitor", kernel_monitor_task, NULL, K_PRIO_LOW, 10000U);
@@ -178,6 +240,9 @@ void app_main(void)
     }
     (void)storage_nvs_load_todos();
     (void)storage_nvs_load_history();
+
+    io_periph_init(io_id);
+    pomodoro_sm_set_io_callbacks(on_pomodoro_state_for_io, on_pomodoro_tone_for_io);
     pomodoro_sm_refresh_status(false);
 
     /* Attach NVS persistence callbacks only after initial load completes. */
