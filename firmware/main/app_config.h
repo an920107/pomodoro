@@ -3,8 +3,14 @@
 
 #include "sdkconfig.h"
 
-#define POMODORO_FW_VERSION     "0.1.0-m0"
+#define POMODORO_FW_VERSION     "0.2.0-m1"
 #define POMODORO_PROTO_VERSION  "1.2"
+
+#ifdef CONFIG_POMODORO_KERNEL_SELFTEST
+#define APP_KERNEL_SELFTEST     1
+#else
+#define APP_KERNEL_SELFTEST     0
+#endif
 
 /* Display driver selection */
 #if defined(CONFIG_POMODORO_DISPLAY_SSD1309_SPI)

@@ -8,9 +8,16 @@
 #include "nvs_flash.h"
 
 #include "app_config.h"
+#include "k_mem.h"
+#include "k_ringbuf.h"
+#include "k_sched.h"
+#include "k_selftest.h"
 #include "protocol.h"
 
 static const char *TAG = "pomodoro_main";
+
+static uint32_t s_sensor_ticks = 0U;
+static uint32_t s_ping_rx_count = 0U;
 
 static void init_nvs_flash(void)
 {
@@ -58,9 +65,64 @@ static void log_boot_banner(void)
     ESP_LOGI(TAG, "========================================");
 }
 
+static void evt_dispatch_task(void *arg)
+{
+    (void)arg;
+    k_event_t evt;
+    while (k_sched_pop_event(&evt)) {
+        if (evt.type == K_EVT_SELFTEST_PING) {
+            s_ping_rx_count++;
+        }
+    }
+}
+
+static void sensor_sim_task(void *arg)
+{
+    (void)arg;
+    s_sensor_ticks++;
+    if ((s_sensor_ticks % 10U) == 0U) {
+        k_event_t evt = {
+            .type = K_EVT_SELFTEST_PING,
+            .arg0 = (int32_t)(s_sensor_ticks / 10U),
+        };
+        (void)k_sched_post_event(&evt);
+    }
+}
+
+static void kernel_monitor_task(void *arg)
+{
+    (void)arg;
+    ESP_LOGI(TAG, "M1 live heartbeat: sensor_ticks=%" PRIu32 " ping_rx=%" PRIu32,
+             s_sensor_ticks, s_ping_rx_count);
+    k_sched_dump_stats();
+    k_mem_dump_stats();
+}
+
 void app_main(void)
 {
     init_nvs_flash();
     log_boot_banner();
-    ESP_LOGI(TAG, "M0 boot check complete.");
+
+    k_mem_init();
+    k_mem_install_cjson_hooks();
+
+#if APP_KERNEL_SELFTEST
+    bool ok = k_selftest_run_all();
+    if (!ok) {
+        ESP_LOGE(TAG, "Mini-Kernel self-test failed!");
+    }
+#endif
+
+    k_sched_init();
+
+    k_task_id_t evt_id = k_sched_add_task(
+        "evt_dispatch", evt_dispatch_task, NULL, K_PRIO_CRITICAL, 0U);
+    k_sched_set_event_task(evt_id);
+
+    (void)k_sched_add_task(
+        "sensor_sim", sensor_sim_task, NULL, K_PRIO_NORMAL, 100U);
+    (void)k_sched_add_task(
+        "k_monitor", kernel_monitor_task, NULL, K_PRIO_LOW, 5000U);
+
+    k_sched_run();
 }

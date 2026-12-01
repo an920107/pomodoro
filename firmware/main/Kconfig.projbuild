@@ -32,6 +32,12 @@ menu "Smart Pomodoro Hardware Configuration"
             bool "Mock Sensor (software test mode)"
     endchoice
 
+    config POMODORO_KERNEL_SELFTEST
+        bool "Run Mini-Kernel self-test at boot"
+        default y
+        help
+            Runs k_mem, cJSON hooks, k_ringbuf, and k_sched priority tests during boot.
+
     menu "GPIO Pinout (ESP32-C6)"
         config POMODORO_GPIO_I2C_SDA
             int "I2C SDA GPIO"

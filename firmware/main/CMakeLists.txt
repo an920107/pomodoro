@@ -1,10 +1,20 @@
 idf_component_register(
     SRCS
         "main.c"
+        "kernel/k_port.c"
+        "kernel/k_mem.c"
+        "kernel/k_ringbuf.c"
+        "kernel/k_sched.c"
+        "kernel/k_selftest.c"
     INCLUDE_DIRS
         "."
+        "kernel"
     REQUIRES
         nvs_flash
         spi_flash
         esp_system
+        esp_driver_gptimer
+        esp_timer
+        json
+        freertos
 )
