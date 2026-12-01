@@ -253,6 +253,18 @@ void pomodoro_sm_on_history_changed(void)
     publish_current_status(true);
 }
 
+void pomodoro_sm_refresh_status(bool notify)
+{
+    publish_current_status(notify);
+}
+
+bool pomodoro_sm_toggle_mute(void)
+{
+    s_config.mute = !s_config.mute;
+    ESP_LOGI(TAG, "Mute toggled -> %s", s_config.mute ? "true" : "false");
+    return s_config.mute;
+}
+
 bool pomodoro_sm_selftest(void)
 {
     ESP_LOGI(TAG, "Running Pomodoro SM & History FIFO self-test...");

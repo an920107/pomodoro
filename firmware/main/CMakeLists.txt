@@ -3,8 +3,10 @@ idf_component_register(
         "main.c"
         "app/history_queue.c"
         "app/pomodoro_sm.c"
+        "app/todo_store.c"
         "ble/ble_service.c"
         "proto/proto_handler.c"
+        "storage/storage_nvs.c"
         "kernel/k_port.c"
         "kernel/k_mem.c"
         "kernel/k_ringbuf.c"
@@ -15,6 +17,7 @@ idf_component_register(
         "app"
         "ble"
         "proto"
+        "storage"
         "kernel"
     REQUIRES
         nvs_flash

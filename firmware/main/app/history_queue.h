@@ -31,6 +31,13 @@ proto_err_t history_queue_ack(uint32_t log_id, uint16_t *out_remaining);
 uint16_t history_queue_count(void);
 uint32_t history_queue_next_id(void);
 
+void history_queue_export_linear(pomodoro_session_log_t *out_items,
+                                 uint16_t *out_count,
+                                 uint32_t *out_next_id);
+void history_queue_import_linear(const pomodoro_session_log_t *items,
+                                 uint16_t count,
+                                 uint32_t next_id);
+
 #ifdef __cplusplus
 }
 #endif

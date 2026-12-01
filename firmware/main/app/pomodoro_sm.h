@@ -31,6 +31,8 @@ proto_err_t pomodoro_sm_stop(void);
 void pomodoro_sm_on_tick_1s(void);
 void pomodoro_sm_on_away_changed(bool away);
 void pomodoro_sm_on_history_changed(void);
+void pomodoro_sm_refresh_status(bool notify);
+bool pomodoro_sm_toggle_mute(void);
 
 bool pomodoro_sm_selftest(void);
 

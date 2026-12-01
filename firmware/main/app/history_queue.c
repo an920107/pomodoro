@@ -113,3 +113,48 @@ uint32_t history_queue_next_id(void)
 {
     return s_next_log_id;
 }
+
+void history_queue_export_linear(pomodoro_session_log_t *out_items,
+                                 uint16_t *out_count,
+                                 uint32_t *out_next_id)
+{
+    if (out_items != NULL) {
+        for (uint16_t i = 0U; i < s_count; i++) {
+            uint16_t idx = (uint16_t)((s_tail + i) % PROTO_HISTORY_CAPACITY);
+            out_items[i] = s_slots[idx];
+        }
+    }
+    if (out_count != NULL) {
+        *out_count = s_count;
+    }
+    if (out_next_id != NULL) {
+        *out_next_id = s_next_log_id;
+    }
+}
+
+void history_queue_import_linear(const pomodoro_session_log_t *items,
+                                 uint16_t count,
+                                 uint32_t next_id)
+{
+    history_queue_init();
+
+    if (items != NULL && count > 0U) {
+        uint16_t n = (count > PROTO_HISTORY_CAPACITY) ? PROTO_HISTORY_CAPACITY : count;
+        for (uint16_t i = 0U; i < n; i++) {
+            s_slots[i] = items[i];
+        }
+        s_tail = 0U;
+        s_count = n;
+        s_head = (uint16_t)(n % PROTO_HISTORY_CAPACITY);
+    }
+
+    s_next_log_id = (next_id == 0U) ? 1U : next_id;
+    for (uint16_t i = 0U; i < s_count; i++) {
+        if (s_slots[i].log_id >= s_next_log_id) {
+            s_next_log_id = s_slots[i].log_id + 1U;
+            if (s_next_log_id == 0U) {
+                s_next_log_id = 1U;
+            }
+        }
+    }
+}

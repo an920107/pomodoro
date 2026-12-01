@@ -17,6 +17,8 @@
 #include "pomodoro_sm.h"
 #include "proto_handler.h"
 #include "protocol.h"
+#include "storage_nvs.h"
+#include "todo_store.h"
 
 static const char *TAG = "pomodoro_main";
 
@@ -64,6 +66,16 @@ static void log_boot_banner(void)
              APP_BUZZER_PASSIVE ? "PWM" : "ACTIVE",
              APP_GPIO_BUTTON, APP_BUTTON_ACTIVE_LOW);
     ESP_LOGI(TAG, "========================================");
+}
+
+static void on_todos_changed(void)
+{
+    (void)storage_nvs_save_todos();
+}
+
+static void on_history_changed(void)
+{
+    (void)storage_nvs_save_history();
 }
 
 static void evt_dispatch_task(void *arg)
@@ -147,13 +159,30 @@ void app_main(void)
 
     proto_handler_init();
     history_queue_init();
+    todo_store_init();
     pomodoro_sm_init(timer_id);
 
 #if APP_KERNEL_SELFTEST
     if (!pomodoro_sm_selftest()) {
         ESP_LOGE(TAG, "Pomodoro SM self-test failed!");
     }
+    if (!todo_store_selftest()) {
+        ESP_LOGE(TAG, "To-Do store self-test failed!");
+    }
 #endif
+
+    /* Load persisted user state AFTER self-tests so NVS is never overwritten. */
+    pomodoro_config_t cfg;
+    if (storage_nvs_load_config(&cfg)) {
+        pomodoro_sm_set_config(&cfg);
+    }
+    (void)storage_nvs_load_todos();
+    (void)storage_nvs_load_history();
+    pomodoro_sm_refresh_status(false);
+
+    /* Attach NVS persistence callbacks only after initial load completes. */
+    todo_store_set_change_cb(on_todos_changed);
+    history_queue_set_change_cb(on_history_changed);
 
     if (!ble_service_init()) {
         ESP_LOGE(TAG, "BLE service init failed!");
