@@ -49,7 +49,7 @@ menu "Smart Pomodoro Hardware Configuration"
 
     config POMODORO_SENSOR_DEBUG_LOG
         bool "Log VL53 distance & presence state every 1s"
-        default y
+        default n
         help
             Prints 1Hz filtered distance and away detection status to the serial monitor.
 

@@ -9,6 +9,7 @@
 
 #include "app_config.h"
 #include "ble_service.h"
+#include "display_oled.h"
 #include "history_queue.h"
 #include "io_periph.h"
 #include "k_mem.h"
@@ -22,15 +23,9 @@
 #include "sensor_vl53.h"
 #include "storage_nvs.h"
 #include "todo_store.h"
+#include "ui_renderer.h"
 
 static const char *TAG = "pomodoro_main";
-
-typedef enum {
-    DISPLAY_MODE_COUNTDOWN = 0,
-    DISPLAY_MODE_TODO = 1,
-} display_mode_t;
-
-static display_mode_t s_display_mode = DISPLAY_MODE_COUNTDOWN;
 
 static void init_nvs_flash(void)
 {
@@ -81,11 +76,13 @@ static void log_boot_banner(void)
 static void on_todos_changed(void)
 {
     (void)storage_nvs_save_todos();
+    ui_renderer_mark_dirty();
 }
 
 static void on_history_changed(void)
 {
     (void)storage_nvs_save_history();
+    ui_renderer_mark_dirty();
 }
 
 static void on_pomodoro_state_for_io(pomodoro_state_t state)
@@ -102,6 +99,7 @@ static void on_pomodoro_state_for_io(pomodoro_state_t state)
         io_periph_set_led_mode(IO_LED_OFF);
         break;
     }
+    ui_renderer_mark_dirty();
 }
 
 static void on_pomodoro_tone_for_io(pomodoro_tone_t tone)
@@ -121,9 +119,11 @@ static void evt_dispatch_task(void *arg)
         switch (evt.type) {
         case K_EVT_BLE_CONNECTED:
             ESP_LOGI(TAG, "Event: BLE connected (handle=%" PRId32 ")", evt.arg0);
+            ui_renderer_mark_dirty();
             break;
         case K_EVT_BLE_DISCONNECTED:
             ESP_LOGI(TAG, "Event: BLE disconnected (reason=%" PRId32 ")", evt.arg0);
+            ui_renderer_mark_dirty();
             break;
         case K_EVT_BLE_RPC_RX:
             proto_handler_process_rpc((const char *)evt.ptr, (size_t)evt.arg0);
@@ -136,17 +136,16 @@ static void evt_dispatch_task(void *arg)
             pomodoro_sm_on_away_changed(false);
             break;
         case K_EVT_BTN_SHORT_PRESS:
-            s_display_mode = (s_display_mode == DISPLAY_MODE_COUNTDOWN)
-                                 ? DISPLAY_MODE_TODO
-                                 : DISPLAY_MODE_COUNTDOWN;
+            ui_renderer_toggle_mode();
             ESP_LOGI(TAG, "Button SHORT press -> display_mode=%s",
-                     (s_display_mode == DISPLAY_MODE_COUNTDOWN) ? "COUNTDOWN" : "TODO");
+                     (ui_renderer_get_mode() == UI_MODE_COUNTDOWN) ? "COUNTDOWN" : "TODO");
             break;
         case K_EVT_BTN_LONG_PRESS: {
             bool muted = pomodoro_sm_toggle_mute();
             pomodoro_config_t cfg;
             pomodoro_sm_get_config(&cfg);
             (void)storage_nvs_save_config(&cfg);
+            ui_renderer_mark_dirty();
             ESP_LOGI(TAG, "Button LONG press (2s) -> mute=%s", muted ? "true" : "false");
             if (!muted) {
                 io_periph_play_tone(IO_TONE_ACK);
@@ -211,6 +210,12 @@ static void sensor_poll_task(void *arg)
 #endif
 }
 
+static void ui_render_task(void *arg)
+{
+    (void)arg;
+    ui_renderer_tick_200ms();
+}
+
 #if APP_KERNEL_MONITOR_LOG
 static void kernel_monitor_task(void *arg)
 {
@@ -257,6 +262,9 @@ void app_main(void)
     k_task_id_t sensor_id = k_sched_add_task(
         "sensor_poll", sensor_poll_task, NULL, K_PRIO_NORMAL, 100U);
 
+    k_task_id_t ui_id = k_sched_add_task(
+        "ui_render", ui_render_task, NULL, K_PRIO_LOW, 200U);
+
 #if APP_KERNEL_MONITOR_LOG
     (void)k_sched_add_task(
         "k_monitor", kernel_monitor_task, NULL, K_PRIO_LOW, 10000U);
@@ -292,9 +300,13 @@ void app_main(void)
     if (!sensor_vl53_init()) {
         k_sched_set_task_enabled(sensor_id, false);
     }
+    if (!display_oled_init()) {
+        k_sched_set_task_enabled(ui_id, false);
+    }
 
     pomodoro_sm_set_io_callbacks(on_pomodoro_state_for_io, on_pomodoro_tone_for_io);
     pomodoro_sm_refresh_status(false);
+    ui_renderer_init();
 
     /* Attach NVS persistence callbacks only after initial load completes. */
     todo_store_set_change_cb(on_todos_changed);

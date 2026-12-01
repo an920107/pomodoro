@@ -3,7 +3,7 @@
 
 #include "sdkconfig.h"
 
-#define POMODORO_FW_VERSION     "0.7.0-m6"
+#define POMODORO_FW_VERSION     "1.0.0-m7"
 #define POMODORO_PROTO_VERSION  "1.2"
 
 #ifdef CONFIG_POMODORO_KERNEL_SELFTEST

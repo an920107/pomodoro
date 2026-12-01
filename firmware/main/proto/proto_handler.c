@@ -16,6 +16,7 @@
 #include "pomodoro_sm.h"
 #include "storage_nvs.h"
 #include "todo_store.h"
+#include "ui_renderer.h"
 
 static const char *TAG = "proto";
 
@@ -233,6 +234,7 @@ static proto_err_t handle_cfg_set(const cJSON *data)
 
     pomodoro_sm_set_config(&next_cfg);
     (void)storage_nvs_save_config(&next_cfg);
+    ui_renderer_mark_dirty();
     return ERR_OK;
 }
 
@@ -537,6 +539,7 @@ void proto_publish_status(const pomodoro_status_t *st, bool notify)
     } else {
         ble_service_set_status_json(json, len);
     }
+    ui_renderer_mark_dirty();
 }
 
 bool proto_is_time_synced(void)
