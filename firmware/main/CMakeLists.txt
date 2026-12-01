@@ -3,9 +3,11 @@ idf_component_register(
         "main.c"
         "app/history_queue.c"
         "app/pomodoro_sm.c"
+        "app/presence_detector.c"
         "app/todo_store.c"
         "ble/ble_service.c"
         "drivers/io_periph.c"
+        "drivers/sensor_vl53.c"
         "proto/proto_handler.c"
         "storage/storage_nvs.c"
         "kernel/k_port.c"
@@ -27,6 +29,7 @@ idf_component_register(
         esp_system
         esp_driver_gpio
         esp_driver_gptimer
+        esp_driver_i2c
         esp_driver_ledc
         esp_timer
         json

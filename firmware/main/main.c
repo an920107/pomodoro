@@ -16,8 +16,10 @@
 #include "k_sched.h"
 #include "k_selftest.h"
 #include "pomodoro_sm.h"
+#include "presence_detector.h"
 #include "proto_handler.h"
 #include "protocol.h"
+#include "sensor_vl53.h"
 #include "storage_nvs.h"
 #include "todo_store.h"
 
@@ -171,6 +173,44 @@ static void io_poll_task(void *arg)
     io_periph_tick_20ms();
 }
 
+static void sensor_poll_task(void *arg)
+{
+    (void)arg;
+    static uint32_t s_log_div = 0U;
+
+    uint16_t raw_cm = 0U;
+    if (!sensor_vl53_read_cm(&raw_cm)) {
+        return;
+    }
+
+    pomodoro_config_t cfg;
+    pomodoro_sm_get_config(&cfg);
+
+    presence_update_t upd = {0};
+    presence_detector_feed(raw_cm, cfg.away_cm, cfg.away_grace, &upd);
+
+    if (upd.state_changed) {
+        k_event_t evt = {
+            .type = upd.confirmed_away ? K_EVT_SENSOR_AWAY : K_EVT_SENSOR_PRESENT,
+            .arg0 = (int32_t)upd.median_cm,
+        };
+        (void)k_sched_post_event(&evt);
+    }
+
+#if APP_SENSOR_DEBUG_LOG
+    s_log_div++;
+    if ((s_log_div % 10U) == 0U) {
+        ESP_LOGI(TAG, "[VL53:%s] raw=%ucm med=%ucm thr=%u+-5cm cand=%s away=%s",
+                 sensor_vl53_model_name(),
+                 (unsigned)upd.raw_cm,
+                 (unsigned)upd.median_cm,
+                 (unsigned)cfg.away_cm,
+                 upd.candidate_away ? "Y" : "N",
+                 upd.confirmed_away ? "Y" : "N");
+    }
+#endif
+}
+
 #if APP_KERNEL_MONITOR_LOG
 static void kernel_monitor_task(void *arg)
 {
@@ -214,6 +254,9 @@ void app_main(void)
     k_task_id_t io_id = k_sched_add_task(
         "io_poll", io_poll_task, NULL, K_PRIO_HIGH, 20U);
 
+    k_task_id_t sensor_id = k_sched_add_task(
+        "sensor_poll", sensor_poll_task, NULL, K_PRIO_NORMAL, 100U);
+
 #if APP_KERNEL_MONITOR_LOG
     (void)k_sched_add_task(
         "k_monitor", kernel_monitor_task, NULL, K_PRIO_LOW, 10000U);
@@ -222,6 +265,7 @@ void app_main(void)
     proto_handler_init();
     history_queue_init();
     todo_store_init();
+    presence_detector_init();
     pomodoro_sm_init(timer_id);
 
 #if APP_KERNEL_SELFTEST
@@ -230,6 +274,9 @@ void app_main(void)
     }
     if (!todo_store_selftest()) {
         ESP_LOGE(TAG, "To-Do store self-test failed!");
+    }
+    if (!presence_detector_selftest()) {
+        ESP_LOGE(TAG, "Presence detector self-test failed!");
     }
 #endif
 
@@ -242,6 +289,10 @@ void app_main(void)
     (void)storage_nvs_load_history();
 
     io_periph_init(io_id);
+    if (!sensor_vl53_init()) {
+        k_sched_set_task_enabled(sensor_id, false);
+    }
+
     pomodoro_sm_set_io_callbacks(on_pomodoro_state_for_io, on_pomodoro_tone_for_io);
     pomodoro_sm_refresh_status(false);
 

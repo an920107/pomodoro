@@ -18,9 +18,12 @@ menu "Smart Pomodoro Hardware Configuration"
 
     choice POMODORO_SENSOR_TYPE
         prompt "Distance Sensor Driver"
-        default POMODORO_SENSOR_VL53L1X
+        default POMODORO_SENSOR_AUTO
         help
             Select the presence/distance sensor driver.
+
+        config POMODORO_SENSOR_AUTO
+            bool "Auto-detect VL53L0X / VL53L1X (I2C)"
 
         config POMODORO_SENSOR_VL53L1X
             bool "VL53L1X (I2C ToF)"
@@ -43,6 +46,12 @@ menu "Smart Pomodoro Hardware Configuration"
         default n
         help
             Enable periodic 10s console dumps of k_sched WCET and k_mem slab pool stats.
+
+    config POMODORO_SENSOR_DEBUG_LOG
+        bool "Log VL53 distance & presence state every 1s"
+        default y
+        help
+            Prints 1Hz filtered distance and away detection status to the serial monitor.
 
     menu "GPIO Pinout (ESP32-C6)"
         config POMODORO_GPIO_I2C_SDA

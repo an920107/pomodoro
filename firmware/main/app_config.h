@@ -3,7 +3,7 @@
 
 #include "sdkconfig.h"
 
-#define POMODORO_FW_VERSION     "0.6.0-m5"
+#define POMODORO_FW_VERSION     "0.7.0-m6"
 #define POMODORO_PROTO_VERSION  "1.2"
 
 #ifdef CONFIG_POMODORO_KERNEL_SELFTEST
@@ -18,6 +18,12 @@
 #define APP_KERNEL_MONITOR_LOG  0
 #endif
 
+#ifdef CONFIG_POMODORO_SENSOR_DEBUG_LOG
+#define APP_SENSOR_DEBUG_LOG    1
+#else
+#define APP_SENSOR_DEBUG_LOG    0
+#endif
+
 /* Display driver selection */
 #if defined(CONFIG_POMODORO_DISPLAY_SSD1309_SPI)
 #define APP_DISPLAY_DRIVER_NAME "SSD1309 (SPI)"
@@ -28,7 +34,9 @@
 #endif
 
 /* Sensor driver selection */
-#if defined(CONFIG_POMODORO_SENSOR_VL53L1X)
+#if defined(CONFIG_POMODORO_SENSOR_AUTO)
+#define APP_SENSOR_DRIVER_NAME  "VL53 Auto (I2C)"
+#elif defined(CONFIG_POMODORO_SENSOR_VL53L1X)
 #define APP_SENSOR_DRIVER_NAME  "VL53L1X (I2C)"
 #elif defined(CONFIG_POMODORO_SENSOR_VL53L0X)
 #define APP_SENSOR_DRIVER_NAME  "VL53L0X (I2C)"
