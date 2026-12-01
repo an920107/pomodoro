@@ -3,13 +3,19 @@
 
 #include "sdkconfig.h"
 
-#define POMODORO_FW_VERSION     "0.3.0-m2"
+#define POMODORO_FW_VERSION     "0.4.0-m3"
 #define POMODORO_PROTO_VERSION  "1.2"
 
 #ifdef CONFIG_POMODORO_KERNEL_SELFTEST
 #define APP_KERNEL_SELFTEST     1
 #else
 #define APP_KERNEL_SELFTEST     0
+#endif
+
+#ifdef CONFIG_POMODORO_KERNEL_MONITOR_LOG
+#define APP_KERNEL_MONITOR_LOG  1
+#else
+#define APP_KERNEL_MONITOR_LOG  0
 #endif
 
 /* Display driver selection */

@@ -12,6 +12,8 @@
 #include "esp_log.h"
 
 #include "ble_service.h"
+#include "history_queue.h"
+#include "pomodoro_sm.h"
 
 static const char *TAG = "proto";
 
@@ -110,6 +112,69 @@ static proto_err_t handle_sync_time(const cJSON *data)
     return ERR_OK;
 }
 
+static proto_err_t handle_start_focus(const cJSON *data)
+{
+    const cJSON *todo_item = cJSON_GetObjectItemCaseSensitive(data, "todo_id");
+    int64_t todo_id = 0;
+    if (!extract_exact_int64(todo_item, &todo_id) ||
+        todo_id < INT32_MIN || todo_id > INT32_MAX) {
+        return ERR_INVALID_PARAM;
+    }
+    return pomodoro_sm_start_focus((int32_t)todo_id);
+}
+
+static void handle_hist_peek(int cmd)
+{
+    pomodoro_session_log_t log;
+    proto_err_t err = history_queue_peek(&log);
+    if (err != ERR_OK) {
+        send_empty_response(cmd, err);
+        return;
+    }
+
+    cJSON *data = cJSON_CreateObject();
+    if (data == NULL) {
+        send_empty_response(cmd, ERR_INVALID_JSON);
+        return;
+    }
+
+    cJSON_AddNumberToObject(data, "log_id", (double)log.log_id);
+    cJSON_AddNumberToObject(data, "start", (double)log.start_epoch);
+    cJSON_AddNumberToObject(data, "dur", (double)log.duration_sec);
+    cJSON_AddNumberToObject(data, "type", (double)log.type);
+    cJSON_AddNumberToObject(data, "res", (double)log.result);
+    cJSON_AddNumberToObject(data, "todo_id", (double)log.todo_id);
+    send_response(cmd, ERR_OK, data);
+}
+
+static void handle_hist_ack(int cmd, const cJSON *data)
+{
+    const cJSON *log_id_item = cJSON_GetObjectItemCaseSensitive(data, "log_id");
+    int64_t log_id = 0;
+    if (!extract_exact_int64(log_id_item, &log_id) ||
+        log_id < 0 || log_id > UINT32_MAX) {
+        send_empty_response(cmd, ERR_INVALID_PARAM);
+        return;
+    }
+
+    uint16_t remaining = 0U;
+    proto_err_t err = history_queue_ack((uint32_t)log_id, &remaining);
+    if (err != ERR_OK) {
+        send_empty_response(cmd, err);
+        return;
+    }
+
+    pomodoro_sm_on_history_changed();
+
+    cJSON *resp_data = cJSON_CreateObject();
+    if (resp_data == NULL) {
+        send_empty_response(cmd, ERR_INVALID_JSON);
+        return;
+    }
+    cJSON_AddNumberToObject(resp_data, "unsynced", (double)remaining);
+    send_response(cmd, ERR_OK, resp_data);
+}
+
 void proto_handler_init(void)
 {
     s_time_synced = false;
@@ -168,11 +233,30 @@ void proto_handler_process_rpc(const char *payload, size_t len)
 
     int cmd = (int)cmd_val;
     switch (cmd) {
-    case CMD_SYNC_TIME: {
-        proto_err_t err = handle_sync_time(data_item);
-        send_empty_response(cmd, err);
+    case CMD_SYNC_TIME:
+        send_empty_response(cmd, handle_sync_time(data_item));
         break;
-    }
+    case CMD_START_FOCUS:
+        send_empty_response(cmd, handle_start_focus(data_item));
+        break;
+    case CMD_START_BREAK:
+        send_empty_response(cmd, pomodoro_sm_start_break());
+        break;
+    case CMD_PAUSE:
+        send_empty_response(cmd, pomodoro_sm_pause());
+        break;
+    case CMD_RESUME:
+        send_empty_response(cmd, pomodoro_sm_resume());
+        break;
+    case CMD_STOP:
+        send_empty_response(cmd, pomodoro_sm_stop());
+        break;
+    case CMD_HIST_PEEK:
+        handle_hist_peek(cmd);
+        break;
+    case CMD_HIST_ACK:
+        handle_hist_ack(cmd, data_item);
+        break;
     default:
         send_empty_response(cmd, ERR_UNKNOWN_CMD);
         break;

@@ -9,10 +9,12 @@
 
 #include "app_config.h"
 #include "ble_service.h"
+#include "history_queue.h"
 #include "k_mem.h"
 #include "k_ringbuf.h"
 #include "k_sched.h"
 #include "k_selftest.h"
+#include "pomodoro_sm.h"
 #include "proto_handler.h"
 #include "protocol.h"
 
@@ -80,21 +82,40 @@ static void evt_dispatch_task(void *arg)
             proto_handler_process_rpc((const char *)evt.ptr, (size_t)evt.arg0);
             k_mem_free(evt.ptr);
             break;
+        case K_EVT_SENSOR_AWAY:
+            pomodoro_sm_on_away_changed(true);
+            break;
+        case K_EVT_SENSOR_PRESENT:
+            pomodoro_sm_on_away_changed(false);
+            break;
         default:
             break;
         }
     }
 }
 
+static void timer_1hz_task(void *arg)
+{
+    (void)arg;
+    pomodoro_sm_on_tick_1s();
+}
+
+#if APP_KERNEL_MONITOR_LOG
 static void kernel_monitor_task(void *arg)
 {
     (void)arg;
-    ESP_LOGI(TAG, "Status: ble=%s time_synced=%s",
+    pomodoro_status_t st;
+    pomodoro_sm_get_status(&st);
+
+    ESP_LOGI(TAG, "Status: ble=%s sync=%s state=%d rem=%" PRIu32 "/%" PRIu32 " unsynced=%u",
              ble_service_is_connected() ? "CONNECTED" : "ADVERTISING",
-             proto_is_time_synced() ? "YES" : "NO");
+             proto_is_time_synced() ? "YES" : "NO",
+             (int)st.state, st.remaining_sec, st.total_sec,
+             (unsigned)st.unsynced_count);
     k_sched_dump_stats();
     k_mem_dump_stats();
 }
+#endif
 
 void app_main(void)
 {
@@ -105,8 +126,7 @@ void app_main(void)
     k_mem_install_cjson_hooks();
 
 #if APP_KERNEL_SELFTEST
-    bool ok = k_selftest_run_all();
-    if (!ok) {
+    if (!k_selftest_run_all()) {
         ESP_LOGE(TAG, "Mini-Kernel self-test failed!");
     }
 #endif
@@ -117,10 +137,24 @@ void app_main(void)
         "evt_dispatch", evt_dispatch_task, NULL, K_PRIO_CRITICAL, 0U);
     k_sched_set_event_task(evt_id);
 
+    k_task_id_t timer_id = k_sched_add_task(
+        "timer_1hz", timer_1hz_task, NULL, K_PRIO_HIGH, 1000U);
+
+#if APP_KERNEL_MONITOR_LOG
     (void)k_sched_add_task(
         "k_monitor", kernel_monitor_task, NULL, K_PRIO_LOW, 10000U);
+#endif
 
     proto_handler_init();
+    history_queue_init();
+    pomodoro_sm_init(timer_id);
+
+#if APP_KERNEL_SELFTEST
+    if (!pomodoro_sm_selftest()) {
+        ESP_LOGE(TAG, "Pomodoro SM self-test failed!");
+    }
+#endif
+
     if (!ble_service_init()) {
         ESP_LOGE(TAG, "BLE service init failed!");
     }

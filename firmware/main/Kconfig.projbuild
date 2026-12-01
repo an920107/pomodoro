@@ -38,6 +38,12 @@ menu "Smart Pomodoro Hardware Configuration"
         help
             Runs k_mem, cJSON hooks, k_ringbuf, and k_sched priority tests during boot.
 
+    config POMODORO_KERNEL_MONITOR_LOG
+        bool "Periodically dump Mini-Kernel scheduler & memory stats"
+        default n
+        help
+            Enable periodic 10s console dumps of k_sched WCET and k_mem slab pool stats.
+
     menu "GPIO Pinout (ESP32-C6)"
         config POMODORO_GPIO_I2C_SDA
             int "I2C SDA GPIO"

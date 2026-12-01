@@ -1,6 +1,8 @@
 idf_component_register(
     SRCS
         "main.c"
+        "app/history_queue.c"
+        "app/pomodoro_sm.c"
         "ble/ble_service.c"
         "proto/proto_handler.c"
         "kernel/k_port.c"
@@ -10,6 +12,7 @@ idf_component_register(
         "kernel/k_selftest.c"
     INCLUDE_DIRS
         "."
+        "app"
         "ble"
         "proto"
         "kernel"
