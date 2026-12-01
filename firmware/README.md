@@ -49,7 +49,7 @@ idf.py menuconfig
 
 * [x] **M0**：專案骨架（`esp32c6`、`sdkconfig.defaults`）與 v1.2 協定定義（`protocol.h`）
 * [x] **M1**：自製 Mini-Kernel 核心（硬體 1ms SysTick 優先權協同排程器 `k_sched`、靜態記憶體池 `k_mem` 含 `cJSON` hook、ISR-safe 事件佇列 `k_ringbuf`）
-* [ ] **M2**：NimBLE GATT Server（`...5600` / `...5601` / `...5602`）、JSON 封包框架、`CMD_SYNC_TIME (10)`
+* [x] **M2**：NimBLE GATT Server（`...5600` / `...5601` / `...5602`）、JSON 封包框架、`CMD_SYNC_TIME (10)`
 * [ ] **M3**：番茄鐘狀態機（`0~5`）、1Hz 排程計時推播、歷史 FIFO 佇列（`300/301`）
 * [ ] **M4**：NVS 持久化（`100~101` 設定、`200~205` To-Do CRUD、離線歷史落盤）
 * [ ] **M5**：LED、蜂鳴器音效、實體按鈕中斷消抖（短按切畫面 / 長按 2 秒靜音）

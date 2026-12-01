@@ -1,6 +1,8 @@
 idf_component_register(
     SRCS
         "main.c"
+        "ble/ble_service.c"
+        "proto/proto_handler.c"
         "kernel/k_port.c"
         "kernel/k_mem.c"
         "kernel/k_ringbuf.c"
@@ -8,6 +10,8 @@ idf_component_register(
         "kernel/k_selftest.c"
     INCLUDE_DIRS
         "."
+        "ble"
+        "proto"
         "kernel"
     REQUIRES
         nvs_flash
@@ -17,4 +21,5 @@ idf_component_register(
         esp_timer
         json
         freertos
+        bt
 )

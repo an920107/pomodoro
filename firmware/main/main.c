@@ -8,16 +8,15 @@
 #include "nvs_flash.h"
 
 #include "app_config.h"
+#include "ble_service.h"
 #include "k_mem.h"
 #include "k_ringbuf.h"
 #include "k_sched.h"
 #include "k_selftest.h"
+#include "proto_handler.h"
 #include "protocol.h"
 
 static const char *TAG = "pomodoro_main";
-
-static uint32_t s_sensor_ticks = 0U;
-static uint32_t s_ping_rx_count = 0U;
 
 static void init_nvs_flash(void)
 {
@@ -70,30 +69,29 @@ static void evt_dispatch_task(void *arg)
     (void)arg;
     k_event_t evt;
     while (k_sched_pop_event(&evt)) {
-        if (evt.type == K_EVT_SELFTEST_PING) {
-            s_ping_rx_count++;
+        switch (evt.type) {
+        case K_EVT_BLE_CONNECTED:
+            ESP_LOGI(TAG, "Event: BLE connected (handle=%" PRId32 ")", evt.arg0);
+            break;
+        case K_EVT_BLE_DISCONNECTED:
+            ESP_LOGI(TAG, "Event: BLE disconnected (reason=%" PRId32 ")", evt.arg0);
+            break;
+        case K_EVT_BLE_RPC_RX:
+            proto_handler_process_rpc((const char *)evt.ptr, (size_t)evt.arg0);
+            k_mem_free(evt.ptr);
+            break;
+        default:
+            break;
         }
-    }
-}
-
-static void sensor_sim_task(void *arg)
-{
-    (void)arg;
-    s_sensor_ticks++;
-    if ((s_sensor_ticks % 10U) == 0U) {
-        k_event_t evt = {
-            .type = K_EVT_SELFTEST_PING,
-            .arg0 = (int32_t)(s_sensor_ticks / 10U),
-        };
-        (void)k_sched_post_event(&evt);
     }
 }
 
 static void kernel_monitor_task(void *arg)
 {
     (void)arg;
-    ESP_LOGI(TAG, "M1 live heartbeat: sensor_ticks=%" PRIu32 " ping_rx=%" PRIu32,
-             s_sensor_ticks, s_ping_rx_count);
+    ESP_LOGI(TAG, "Status: ble=%s time_synced=%s",
+             ble_service_is_connected() ? "CONNECTED" : "ADVERTISING",
+             proto_is_time_synced() ? "YES" : "NO");
     k_sched_dump_stats();
     k_mem_dump_stats();
 }
@@ -120,9 +118,12 @@ void app_main(void)
     k_sched_set_event_task(evt_id);
 
     (void)k_sched_add_task(
-        "sensor_sim", sensor_sim_task, NULL, K_PRIO_NORMAL, 100U);
-    (void)k_sched_add_task(
-        "k_monitor", kernel_monitor_task, NULL, K_PRIO_LOW, 5000U);
+        "k_monitor", kernel_monitor_task, NULL, K_PRIO_LOW, 10000U);
+
+    proto_handler_init();
+    if (!ble_service_init()) {
+        ESP_LOGE(TAG, "BLE service init failed!");
+    }
 
     k_sched_run();
 }
