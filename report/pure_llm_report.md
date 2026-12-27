@@ -2,8 +2,8 @@
 
 > **專案名稱**：Smart Pomodoro 智慧無觸控番茄鐘（ESP32-C6 韌體 + Flutter App）  
 > **開發模式**：純粹使用大型語言模型（Pure LLM / Prompt-Driven Generation）  
-> **本份文件負責範圍**：**韌體測距端（VL53 ToF 感測與離位防誤觸演算法）** 與 **螢幕顯示端（OLED 驅動與雙模式 UI 渲染）**  
-> **協作分工說明**：本組為兩人合作，本文件聚焦於韌體感測與顯示子系統；組員負責之「App 端與 BLE 通訊端」將於後續合併至預留章節。
+> **本份文件負責範圍**：**全系統雙組員完整合併版** — 韌體測距與顯示子系統（VL53 ToF 測距、OLED 雙模式顯示）＋ **App 與 ESP32 雙端 BLE 通訊子系統**（NimBLE GATT Server、JSON 協定分派、Flutter BLE 驅動、序列命令佇列與五步驟握手同步）  
+> **協作分工說明**：本組為兩人合作，第 2–5 節為組員 A 負責之「韌體測距端與螢幕顯示端」；第 6 節為組員 B 負責之「App 與 ESP32 雙端 BLE 通訊端」；第 7 節為全專案純 LLM 模式整合總評。
 
 ---
 
@@ -13,9 +13,9 @@
 
 | 團隊成員分工 | 負責子系統 | 對應專案模組 |
 | :--- | :--- | :--- |
-| **本報告負責範圍** | **韌體測距端** | `sensor_vl53.h/.c`、`presence_detector.h/.c` |
-| **本報告負責範圍** | **螢幕顯示端** | `display_oled.h/.c`、`font5x7.h`、`ui_renderer.h/.c` |
-| 組員負責範圍（待合併） | App 端與 BLE 通訊端 | `app/`、`ble_service.*`、`proto_handler.*` |
+| **組員 A** | **韌體測距端** | `sensor_vl53.h/.c`、`presence_detector.h/.c` |
+| **組員 A** | **螢幕顯示端** | `display_oled.h/.c`、`font5x7.h`、`ui_renderer.h/.c` |
+| **組員 B** | **App 與 ESP32 雙端 BLE 通訊端** | `firmware/main/protocol.h`、`ble_service.h/.c`、`proto_handler.h/.c`、`app/lib/core/protocol/*`、`app/lib/data/ble/*`、`app/lib/data/models/*`、`app/lib/state/ble_providers.dart` |
 
 ---
 
@@ -106,8 +106,82 @@ flowchart LR
 
 ---
 
-## 6. 組員合併預留區（App 端與 BLE 通訊端）
+## 6. App 與 ESP32 雙端 BLE 通訊端（純 LLM 開發報告）
 
 <!-- [MERGE_START: TEAMMATE_PURE_LLM] -->
-> *本區預留給組員補充「純粹使用 LLM 生成 Flutter App 端與 BLE 通訊端」之開發歷程、典型問題、定性觀察與 M1–M7 定量評分，合併後將彙整為全系統報告一。*
+### 6.1 純 LLM 跨端通訊開發流程與典型問題
+
+在「純粹使用 LLM 生成」模式下，開發者未事先建立 **IDEF0 介面邊界與 ICOM 契約**，也未針對非同步 BLE 握手與 RPC 併發進行 **GRAFCET 行為建模**，而是分別以自然語言要求 LLM 產生 ESP32-C6 NimBLE Server 程式碼與 Flutter `flutter_blue_plus` 客戶端程式。此種 Ad-hoc 試誤開發在雙端聯調時暴露以下典型問題：
+
+#### A. ESP32-C6 BLE 與 JSON 協定端（`ble_service.c`、`proto_handler.c`）
+
+1. **BLE 廣播封包（ADV）超過 31-byte 上限**：
+   * LLM 常將 `Flags (3B)`、`128-bit Service UUID (18B)` 與完整裝置名稱 `"SmartPomodoro" (15B)` 同時塞進 Primary Advertising Payload（合計 36B > 31B），導致 `ble_gap_adv_set_fields()` 回傳錯誤，未依 BLE 規範將裝置名稱拆分至 Scan Response Data。
+2. **128-bit UUID 大小端序（Endianness）反轉**：
+   * NimBLE 的 `BLE_UUID128_INIT(...)` 採用 **Little-Endian** 位元組排列，但純 LLM 常直接依字串 `"a0b1c2d3-...-def012345600"` 由左至右填入 Big-Endian 陣列，造成手機端 `flutter_blue_plus` 掃描時無法匹配服務 UUID `...5600`。
+3. **NimBLE Callback 阻塞與記憶體釋放風險**：
+   * 純 LLM 習慣直接在 `gatt_chr_access_cb()` 內執行 `malloc`、解析 JSON、甚至寫入 NVS，違反本專案 Mini-Kernel「零系統 Heap 碎片」與「單線協同執行」架構；此外，呼叫 `ble_gatts_notify_custom()` 後若誤以為失敗時仍需手動釋放 `os_mbuf`，會觸發 Double-Free 崩潰（NimBLE 無論成敗皆會接管並釋放 `om`）。
+4. **斷線未重啟廣播與 JSON 邊界校驗缺漏**：
+   * LLM 常遺漏在 `BLE_GAP_EVENT_DISCONNECT` 事件內重新呼叫 `ble_start_advertising()`，導致手機一旦離開範圍斷線就再也連不回來；且未嚴格攔截 `>= 120 B` 封包、非純 ASCII 字元（`0x20`–`0x7E`）與浮點數偽裝整數的 JSON 輸入。
+
+#### B. Flutter App BLE 與跨端同步端（`real_ble_repository.dart`、`rpc_command_queue.dart`、`handshake_coordinator.dart`、`ble_client_adapter.dart`）
+
+1. **併發寫入與雙通道競態（Race Condition）**：
+   * 純 LLM 生成的 Flutter BLE 服務多半在 UI 按鈕或初始化函式中直接呼叫 `write()`，缺乏單筆在途（In-Flight）的序列命令佇列；一旦握手階段連續發送 `CMD_SYNC_TIME (10)`、`CMD_CFG_GET (100)`、`CMD_TODO_GET_LEN (200)` 與迴圈 `CMD_TODO_GET (201)`，極易出現 GATT Busy 失敗，或回應封包與每秒 `EVT_STATUS` 推播混淆錯配。
+2. **Android BLE 平台細節遺漏**：
+   * 未於連線後主動呼叫 `device.requestMtu(512)`，導致 Android 停留在預設 23B ATT MTU（可用 payload 僅 20B），JSON 封包遭截斷無法解析；也常混淆 Android 12+ 權限（`BLUETOOTH_SCAN` / `BLUETOOTH_CONNECT`）與 Android ≤ 11 舊版位置權限回退邏輯。
+3. **斷線重連、離線補帳重複觸發與安全閥缺漏**：
+   * 欠缺階梯式退避重連（前 5 次每 3 秒、第 6 次起每 10 秒）而以固定高頻重連耗電；當 ESP32 透過 1Hz `EVT_STATUS` 持續攜帶 `unsynced > 0` 時，若無單飛互斥鎖（Re-entrancy Guard），會同時開啟多條 `CMD_HIST_PEEK` / `CMD_HIST_ACK` 迴圈；且斷線時常忘記啟動 `(rem + 2)s` 安全閥，導致專注勿擾與 App 鎖定無法自動釋放。
+4. **強耦合實機平台導致無法無硬體開發**：
+   * 純 LLM 傾向讓 Widget 直接依賴 `flutter_blue_plus` 單例，未抽象出 `BleRepository` 與 `BleClientAdapter` 邊界；在沒有 ESP32 開發板時完全無法測試狀態機、To-Do 排序與離線補帳。同時，若兩端各自以自然語言向 LLM 生成封包欄位，極易出現鍵名漂移（例如 `todo_id` vs `todoId`、`dur` vs `duration`、`res` vs `result`）。
+
+### 6.2 跨端通訊功能檢視（純 LLM 基準分析）
+
+對照本專案最終規格書 [`docs/spec.md`](../docs/spec.md)（v1.2）對雙端通訊模組的核心要求，純 LLM 生成在無架構約束下的常見缺漏如下：
+
+| 通訊子模組 | 核心功能需求（依據 `docs/spec.md` v1.2） | 純 LLM 生成常見缺漏 |
+| :--- | :--- | :--- |
+| **GATT 雙通道與廣播** | Service `...5600`、獨立 `RPC (...5601)` / `Status (...5602)`、ADV≤31B、Android `requestMtu(512)` | ADV 超長、UUID 端序顛倒、合併單一特徵導致 1Hz 推播干擾 RPC、忘記協商 MTU |
+| **統一 JSON 協定層** | `{"cmd","data"}` / `{"cmd","code","data"}`、16 指令與 10 錯誤碼、`< 120B`、純 ASCII `0x20..0x7E` | 雙端欄位命名與型別不一致、缺長度與 ASCII 驗證、未檢查 IEEE-754 精確整數 |
+| **單線序列 RPC 佇列** | 一次僅一筆在途 `WRITE`，依 `cmd` 1-to-1 配對 `Notify`，3 秒逾時與斷線統一清除 | 並發寫入觸發 GATT Busy、逾時未清理 Timer/Completer、錯配或殘留舊回應 |
+| **五步驟握手與離線補帳** | MTU→訂閱→`cmd:10`→`READ Status`/`100`/`200`/`201`→`300`/`301` 冪等入庫 | 順序錯亂、1Hz `unsynced > 0` 重複開同步迴圈、未先落盤 DB 就 ACK 造成資料遺失 |
+| **斷線復原與無硬體測試** | 斷線重啟廣播、3s×5→10s 退避重連、`BleRepository` 抽象與 `MockBleRepository`、即時封包監看 | 斷線後停擺不再廣播、UI 綁死實機套件、無 Mock 與 `PacketInspector` 除錯工具 |
+
+### 6.3 純 LLM 模式之定性觀察（通訊端）
+
+1. **雙端協定契約極易漂移**：當 ESP32 端 C 程式與 App 端 Dart 程式分別透過自由對話生成時，LLM 缺乏共同的「單一事實來源」，常在不同回合改變 JSON key 名稱、錯誤碼語意或型別（例如將 `todo_id` 預設值從 `-1` 改為 `null`），導致聯調階段需逐一追查封包格式。
+2. **非同步與跨執行緒時序錯誤難以靠試誤收斂**：BLE 通訊同時涉及 NimBLE Host Task、Mini-Kernel 事件迴圈、Dart Event Loop 與 Android OS 藍牙狀態回呼；純 LLM 在「出現錯亂就貼回 log 請 AI 修補」的迴圈中，往往只補局部 null check 或加延遲（`delay`），無法從根本消除競態與洩漏。
+3. **缺少分層抽象導致整合與測試瓶頸**：缺乏 `BleRepository` / `BleClientAdapter` / `k_ringbuf` 事件解耦時，一旦遇到硬體尚未就緒或手機藍牙環境異常，開發與驗收進度即全面停擺。
+
+### 6.4 定量評估基準（純 LLM — App 與 ESP32 通訊端）
+
+沿用第 5 節同一套 7 項評估參數（M1–M7，總分 100 分），對組員 B 負責之「App 與 ESP32 雙端 BLE 通訊端」在純 LLM 模式下的基準表現進行評分；完整雙方法對照與總結見 [report/miat_llm_report.md](./miat_llm_report.md)。
+
+| 評估參數代號 | 參數名稱 | 權重 | 純 LLM 模式評分（雙端通訊） | 評分依據與觀測事實 |
+| :--- | :--- | :---: | :---: | :--- |
+| **M1** | **規格符合度（Spec Compliance Rate, SCR）** | 20% | **11 / 20** | 基本收發可通，但常漏掉 `<120B` / ASCII 嚴格檢查、完整 10 錯誤碼與五步驟握手順序 |
+| **M2** | **首次編譯與 API 正確率（First-Compile Accuracy, FCA）** | 15% | **8 / 15** | 易發生 NimBLE UUID 端序錯誤、ADV 31B 溢位、`flutter_blue_plus` 權限與 API 誤用，需多輪除錯 |
+| **M3** | **嵌入式資源安全度（Resource Safety Index, RSI）** | 15% | **7 / 15** | Callback 直接 `malloc`、未走靜態記憶體池、`os_mbuf` 釋放語意誤判與佇列逾時洩漏風險 |
+| **M4** | **模組解耦與可維護性（Modularity & Coupling, MCI）** | 15% | **6 / 15** | 欠缺 `BleRepository`/`BleClientAdapter` 抽象與事件佇列解耦，UI 與通訊/協定高度纏結 |
+| **M5** | **即時性與防誤觸穩定度（Real-Time & Anti-Glitch, RTA）** | 15% | **7 / 15** | 併發 Write 競態、1Hz `unsynced` 重複觸發同步、缺少 3s×5→10s 退避與斷線安全閥保護 |
+| **M6** | **自動化驗證覆蓋度（Verification Coverage, VRC）** | 10% | **2 / 10** | 預設不建立封包邊界、佇列逾時、握手順序與退避策略之單元/E2E 測試 |
+| **M7** | **跨組員介面整合度（Integration Readiness, IRI）** | 10% | **5 / 10** | 雙端 JSON key 與狀態/錯誤碼定義易各自漂移，與測距/顯示/UI 整合需多次返工 |
+| **總計** | **加權綜合得分（Weighted Total Score）** | **100%** | **46 / 100** | 跨端非同步通訊對無結構 Prompt 開發格外敏感，易產生隱性競態 |
 <!-- [MERGE_END: TEAMMATE_PURE_LLM] -->
+
+---
+
+## 7. 全專案純 LLM 模式整合總評
+
+| 評估項目 | 組員 A（測距＋顯示） | 組員 B（App＋ESP32 通訊） | 全專案平均 |
+| :--- | :---: | :---: | :---: |
+| **M1 規格符合度 (20%)** | 12 | 11 | **11.5 / 20** |
+| **M2 首次編譯正確率 (15%)** | 7 | 8 | **7.5 / 15** |
+| **M3 資源安全度 (15%)** | 8 | 7 | **7.5 / 15** |
+| **M4 模組解耦性 (15%)** | 7 | 6 | **6.5 / 15** |
+| **M5 即時與穩定度 (15%)** | 8 | 7 | **7.5 / 15** |
+| **M6 驗證覆蓋度 (10%)** | 2 | 2 | **2.0 / 10** |
+| **M7 介面整合度 (10%)** | 5 | 5 | **5.0 / 10** |
+| **加權總分（100%）** | **49 / 100** | **46 / 100** | **47.5 / 100** |
+
+> 整體而言，純 LLM 模式在單點功能原型階段具備高啟動速度，但缺乏跨端介面契約（IDEF0 / ICD）與離散事件行為控制（GRAFCET），在嵌入式資源安全、併發競態防護與自動化驗證方面皆明顯不足，整體綜合評分為 **47.5 / 100**。與導入 MIAT 2.0 方法論後之完整量化比較請見 [report/miat_llm_report.md](./miat_llm_report.md)。
